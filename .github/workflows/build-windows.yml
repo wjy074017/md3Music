@@ -25,6 +25,123 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 1.5 圣诞粉/奶绿/金 配色补丁：只改 lib/core/theme/app_theme.dart
+      - name: Apply rose-mint-gold theme patch
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/patch_theme.py" <<'ROSE_MINT_GOLD_PATCH'
+          #!/usr/bin/env python3
+          # -*- coding: utf-8 -*-
+          """把 MD3Music 的 MD3 默认主题改成「圣诞粉 / 奶绿 / 金」色系，并配合小王子图标。
+
+          只改 lib/core/theme/app_theme.dart 一个文件：
+          - 默认种子色从蓝改成粉（#E88BA6）：表面/背景是奶粉色，主色是粉
+          - 预设色卡第 1 个同步改成粉（index 0 与默认色保持一致）
+          - 新增 roseMintGoldScheme()：副色换成奶绿（#A9D6B4），强调色换成金（#E8C15C）
+          - lightThemeFromSeed / darkThemeFromSeed 里只在「种子色仍是默认色」时套用，
+            用户手动选其他预设色时仍是原来的单色方案
+
+          用法：在仓库根目录执行  python patch_theme.py
+          """
+          import sys
+
+          PATH = 'lib/core/theme/app_theme.dart'
+
+          OLD_DEFAULT = 'static const Color defaultSeedColor = Color(0xFF0061A4);'
+          NEW_DEFAULT = 'static const Color defaultSeedColor = Color(0xFFE88BA6);'
+
+          OLD_PRESET0 = 'Color(0xFF0061A4), // 蓝（默认）'
+          NEW_PRESET0 = 'Color(0xFFE88BA6), // 粉（默认）'
+
+          HELPER_ANCHOR = ('  static const DynamicSchemeVariant defaultSchemeVariant =\n'
+                          '      DynamicSchemeVariant.tonalSpot;')
+
+          HELPER = '''  /// 圣诞粉系：粉做主色与表面，奶绿做副色，金色做强调（配合小王子图标）。
+            ///
+            /// 只在种子色仍是默认色时使用（见 lightThemeFromSeed / darkThemeFromSeed），
+            /// 用户手动选其他预设色时不套用，避免把色彩选择器变成摆设。
+            static ColorScheme roseMintGoldScheme(ColorScheme base, Brightness brightness) {
+              final mint = ColorScheme.fromSeed(
+                seedColor: const Color(0xFFA9D6B4),
+                brightness: brightness,
+              );
+              final gold = ColorScheme.fromSeed(
+                seedColor: const Color(0xFFE8C15C),
+                brightness: brightness,
+              );
+              return base.copyWith(
+                secondary: mint.primary,
+                onSecondary: mint.onPrimary,
+                secondaryContainer: mint.primaryContainer,
+                onSecondaryContainer: mint.onPrimaryContainer,
+                tertiary: gold.primary,
+                onTertiary: gold.onPrimary,
+                tertiaryContainer: gold.primaryContainer,
+                onTertiaryContainer: gold.onPrimaryContainer,
+              );
+            }
+
+          '''
+
+
+          def from_seed_block(brightness: str) -> str:
+              return (
+                  '    var colorScheme = ColorScheme.fromSeed(\n'
+                  '      seedColor: seedColor,\n'
+                  f'      brightness: Brightness.{brightness},\n'
+                  '      dynamicSchemeVariant: schemeVariant,\n'
+                  '    );'
+              )
+
+
+          def patch_text(s: str) -> str:
+              if OLD_DEFAULT not in s:
+                  raise SystemExit('找不到 defaultSeedColor，可能上游已改结构')
+              s = s.replace(OLD_DEFAULT, NEW_DEFAULT)
+
+              if OLD_PRESET0 in s:
+                  s = s.replace(OLD_PRESET0, NEW_PRESET0)
+
+              if HELPER_ANCHOR not in s:
+                  raise SystemExit('找不到 defaultSchemeVariant 锚点')
+              s = s.replace(HELPER_ANCHOR, HELPER_ANCHOR + '\n\n' + HELPER, 1)
+
+              for b in ('light', 'dark'):
+                  old = from_seed_block(b)
+                  if s.count(old) != 1:
+                      raise SystemExit(f'{b} 主题的 fromSeed 块匹配到 {s.count(old)} 处，需要人工确认')
+                  new = old + (
+                      '\n    if (seedColor == defaultSeedColor) {\n'
+                      f'      colorScheme = roseMintGoldScheme(colorScheme, Brightness.{b});\n'
+                      '    }'
+                  )
+                  s = s.replace(old, new, 1)
+
+              return s
+
+
+          def main() -> int:
+              s = open(PATH, encoding='utf-8').read()
+              out = patch_text(s)
+              open(PATH, 'w', encoding='utf-8').write(out)
+              print('patched', PATH, f'{len(s)} -> {len(out)} chars')
+              return 0
+
+
+          if __name__ == '__main__':
+              sys.exit(main())
+          ROSE_MINT_GOLD_PATCH
+          python "$RUNNER_TEMP/patch_theme.py"
+
+      # 1.6 小王子图标：仓库里上传的 little_prince.ico 换成程序图标
+      - name: Apply little-prince app icon
+        shell: bash
+        run: |
+          test -f windows/runner/resources/little_prince.ico || {
+            echo "缺少 windows/runner/resources/little_prince.ico，请先上传图标文件"; exit 1; }
+          cp windows/runner/resources/little_prince.ico windows/runner/resources/app_icon.ico
+          ls -l windows/runner/resources/app_icon.ico
+
       # 2. Rust 工具链（windows-latest 上用 MSVC，无需 NDK / GNU toolchain）
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
